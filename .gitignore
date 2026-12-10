@@ -6,6 +6,7 @@ node_modules/
 # Expo
 .expo/
 dist/
+.test-dist/
 web-build/
 expo-env.d.ts
 
@@ -30,8 +31,18 @@ yarn-error.*
 .DS_Store
 *.pem
 
-# local env files
+# local env & credentials
+.env
+.env.*
 .env*.local
+credentials.json
+*.keystore
+
+# build artifacts & personal data exports
+*.apk
+*.aab
+*.pyqbackup
+*.pdf
 
 # typescript
 *.tsbuildinfo

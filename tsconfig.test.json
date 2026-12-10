@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "./.test-dist",
+    "module": "commonjs",
+    "moduleResolution": "bundler",
+    "rootDir": "./src"
+  },
+  "include": [
+    "src/constants/**/*.ts",
+    "src/types/**/*.ts",
+    "src/storage/**/*.ts",
+    "src/services/**/*.ts"
+  ]
+}

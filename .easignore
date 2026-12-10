@@ -1,0 +1,29 @@
+# Dependencies and generated caches
+node_modules/
+.expo/
+dist/
+.test-dist/
+web-build/
+.git/
+
+# Tests and temporary scripts
+tests/
+tsconfig.test.json
+
+# Secrets, signing credentials, and local env
+.env
+.env.*
+credentials.json
+*.jks
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
+
+# Build artifacts and personal student files
+*.apk
+*.aab
+*.pyqbackup
+*.pdf
