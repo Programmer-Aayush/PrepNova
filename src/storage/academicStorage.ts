@@ -4,8 +4,10 @@ import {
   AcademicProfile,
   AcademicStoreState,
   CURRENT_DATA_VERSION,
+  CombinedSyllabusDocument,
   PyqDocument,
   Subject,
+  SubjectAiAnalysesMap,
   SubjectTopicsMap,
   SyllabusDocument,
   UnassignedMaterials,
@@ -23,6 +25,8 @@ export function createEmptyAcademicState(): AcademicStoreState {
     syllabusDocs: [],
     pyqDocs: [],
     subjectTopics: {},
+    subjectAiAnalyses: {},
+    combinedSyllabi: [],
     unassigned: null,
   };
 }
@@ -66,6 +70,20 @@ export function migrateAcademicStoreState(raw: unknown): AcademicStoreState {
       ? obj.subjectTopics
       : {};
 
+  const subjectAiAnalyses: SubjectAiAnalysesMap =
+    obj.subjectAiAnalyses && typeof obj.subjectAiAnalyses === 'object'
+      ? obj.subjectAiAnalyses
+      : {};
+
+  const combinedSyllabi: CombinedSyllabusDocument[] = Array.isArray(
+    obj.combinedSyllabi
+  )
+    ? obj.combinedSyllabi.filter(
+        (c): c is CombinedSyllabusDocument =>
+          Boolean(c && typeof c === 'object' && typeof c.id === 'string')
+      )
+    : [];
+
   const unassigned: UnassignedMaterials | null =
     obj.unassigned && typeof obj.unassigned === 'object'
       ? {
@@ -96,6 +114,8 @@ export function migrateAcademicStoreState(raw: unknown): AcademicStoreState {
     syllabusDocs,
     pyqDocs,
     subjectTopics,
+    subjectAiAnalyses,
+    combinedSyllabi,
     unassigned,
   };
 }

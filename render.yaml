@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: pyq-revision-planner-backend
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: APP_ACCESS_TOKEN
+        sync: false
+      - key: ALLOW_LOCAL_DEV_NO_AUTH
+        value: "false"
+      - key: MAX_PDF_SIZE_MB
+        value: "20"
+      - key: MAX_PAGES_PER_ANALYSIS
+        value: "35"
+      - key: USER_DAILY_QUOTA
+        value: "12"
+      - key: GLOBAL_DAILY_QUOTA
+        value: "60"

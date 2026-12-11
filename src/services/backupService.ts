@@ -4,6 +4,7 @@ import * as Sharing from 'expo-sharing';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { Platform } from 'react-native';
 
+import { readPickedUriBytes } from '@/services/pdfPickerService';
 import {
   readPdfBytesFromStorage,
   savePdfToPersistentStorage,
@@ -100,7 +101,7 @@ export function formatSyllabusExportText(
   academicState?: AcademicStoreState
 ): string {
   const sections: string[] = [
-    `PYQ Revision Planner — Course Syllabus\nExported: ${new Date().toLocaleString()}`,
+    `PrepNova — Course Syllabus\nExported: ${new Date().toLocaleString()}`,
   ];
 
   if (academicState && academicState.syllabusDocs.length > 0) {
@@ -125,7 +126,7 @@ export function formatPyqsExportText(
   academicState?: AcademicStoreState
 ): string {
   const sections: string[] = [
-    `PYQ Revision Planner — Previous Year Question Papers\nExported: ${new Date().toLocaleString()}`,
+    `PrepNova — Previous Year Question Papers\nExported: ${new Date().toLocaleString()}`,
   ];
 
   if (academicState && academicState.pyqDocs.length > 0) {
@@ -248,10 +249,28 @@ export async function buildMultiFileBackupArchive(): Promise<{
         }
       }
     }
+
+    for (const doc of payload.academicState.combinedSyllabi) {
+      if (doc.localFileUri) {
+        const pdfBytes = await readPdfBytesFromStorage(doc.localFileUri);
+        if (pdfBytes && pdfBytes.length > 0) {
+          const entryPath = `pdfs/combined/${doc.id}.pdf`;
+          entries[entryPath] = pdfBytes;
+          embeddedPdfPaths.push(entryPath);
+          pdfCount += 1;
+        }
+      }
+    }
   }
+
+  const sanitizedPreferences: UserPreferences = {
+    ...payload.preferences,
+    aiClientToken: '',
+  };
 
   const manifestPayload: AppBackupPayload = {
     ...payload,
+    preferences: sanitizedPreferences,
     embeddedPdfPaths,
   };
   entries['manifest.json'] = strToU8(JSON.stringify(manifestPayload, null, 2));
@@ -390,7 +409,7 @@ export function validateBackupJson(
   if (obj.app !== 'pyq-revision-planner') {
     return {
       valid: false,
-      error: 'Incompatible backup file: missing PYQ Revision Planner signature.',
+      error: 'Incompatible backup file: missing PrepNova backup signature.',
     };
   }
 
@@ -575,27 +594,13 @@ export async function pickAndValidateBackupFile(): Promise<{
       validation: {
         valid: false,
         error:
-          'Unsupported file type. Please select a .pyqbackup or .json PYQ Revision Planner backup file.',
+          'Unsupported file type. Please select a .pyqbackup or .json PrepNova backup file.',
       },
     };
   }
 
   try {
-    let bytes: Uint8Array;
-    if (Platform.OS === 'web') {
-      if (asset.file) {
-        bytes = new Uint8Array(await asset.file.arrayBuffer());
-      } else {
-        const response = await fetch(asset.uri);
-        if (!response.ok) {
-          throw new Error('Could not read file');
-        }
-        bytes = new Uint8Array(await response.arrayBuffer());
-      }
-    } else {
-      const file = new File(asset.uri);
-      bytes = await file.bytes();
-    }
+    const bytes = await readPickedUriBytes(asset.uri, asset.file);
 
     return {
       canceled: false,
@@ -645,6 +650,24 @@ export async function restoreFromBackupPayload(
           if (pdfBytes && pdfBytes.length > 0) {
             const restoredUri = await savePdfToPersistentStorage(
               doc.subjectId,
+              doc.id,
+              pdfBytes
+            );
+            return { ...doc, localFileUri: restoredUri };
+          }
+          return {
+            ...doc,
+            localFileUri: '',
+          };
+        })
+      ),
+      combinedSyllabi: await Promise.all(
+        (payload.academicState.combinedSyllabi ?? []).map(async (doc) => {
+          const pdfKey = `pdfs/combined/${doc.id}.pdf`;
+          const pdfBytes = embeddedPdfs?.[pdfKey];
+          if (pdfBytes && pdfBytes.length > 0) {
+            const restoredUri = await savePdfToPersistentStorage(
+              'combined',
               doc.id,
               pdfBytes
             );

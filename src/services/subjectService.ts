@@ -21,10 +21,17 @@ import {
 import {
   AcademicProfile,
   AcademicStoreState,
+  AnalysisMode,
+  CombinedSyllabusDocument,
+  CombinedSyllabusMappingItem,
+  CURRENT_DATA_VERSION,
   ExtractionStatus,
+  PdfClassification,
   PyqDocument,
   Subject,
+  SubjectAiAnalysisResult,
   SyllabusDocument,
+  SyllabusSourceType,
   TopicAnalysisResult,
   TopicPriority,
 } from '@/types/planner';
@@ -204,12 +211,16 @@ export async function deleteSubjectPermanently(
   const nextTopicsMap = { ...state.subjectTopics };
   delete nextTopicsMap[subjectId];
 
+  const nextAiMap = { ...state.subjectAiAnalyses };
+  delete nextAiMap[subjectId];
+
   return saveAcademicState({
     ...state,
     subjects: state.subjects.filter((s) => s.id !== subjectId),
     syllabusDocs: state.syllabusDocs.filter((d) => d.subjectId !== subjectId),
     pyqDocs: state.pyqDocs.filter((d) => d.subjectId !== subjectId),
     subjectTopics: nextTopicsMap,
+    subjectAiAnalyses: nextAiMap,
   });
 }
 
@@ -225,10 +236,21 @@ async function syncSubjectTopicsIfReady(
 
   const syllabusDoc = state.syllabusDocs.find((d) => d.subjectId === subjectId);
   const pyqDocs = state.pyqDocs.filter((d) => d.subjectId === subjectId);
-  const hasSyllabusText = Boolean(syllabusDoc?.extractedText.trim());
   const hasPyqText = pyqDocs.some((p) => p.extractedText.trim().length > 0);
 
-  if (!hasSyllabusText || !hasPyqText) {
+  if (!hasPyqText) {
+    return state;
+  }
+
+  // If Gemini AI analysis already exists and this is not a forced fresh local pass,
+  // avoid overwriting rich Gemini topics with local keyword matching.
+  const existingTopics = state.subjectTopics[subjectId];
+  if (
+    !forceFresh &&
+    existingTopics &&
+    (existingTopics.providerName.toLowerCase().includes('ai') ||
+      existingTopics.providerName.toLowerCase().includes('gemini'))
+  ) {
     return state;
   }
 
@@ -244,7 +266,7 @@ async function syncSubjectTopicsIfReady(
     subjectShortCode: subject.shortCode,
     syllabusText: syllabusDoc?.extractedText ?? '',
     pyqDocs,
-    existingResult: state.subjectTopics[subjectId] ?? null,
+    existingResult: existingTopics ?? null,
     materialsUpdatedAt: latestTimestamp,
     forceFresh,
   });
@@ -269,6 +291,10 @@ export async function saveSubjectSyllabusDocument(
     extractionMessage?: string;
     fileSize: number;
     pageCount?: number;
+    documentHash?: string;
+    pdfClassification?: PdfClassification;
+    sourceType?: SyllabusSourceType;
+    isSkipped?: boolean;
   }
 ): Promise<AcademicStoreState> {
   const state = await ensureAcademicWorkspaceInitialized();
@@ -285,6 +311,12 @@ export async function saveSubjectSyllabusDocument(
     extractionMessage: input.extractionMessage,
     fileSize: input.fileSize,
     pageCount: input.pageCount,
+    documentHash: input.documentHash ?? existing?.documentHash,
+    pdfClassification: input.pdfClassification ?? existing?.pdfClassification,
+    sourceType:
+      input.sourceType ??
+      (input.localFileUri ? 'subject_pdf' : existing?.sourceType ?? 'manual'),
+    isSkipped: input.isSkipped ?? false,
     uploadedAt: existing?.uploadedAt ?? now,
     updatedAt: now,
   };
@@ -300,6 +332,43 @@ export async function saveSubjectSyllabusDocument(
 
   const syncedState = await syncSubjectTopicsIfReady(nextState, subjectId, false);
   return saveAcademicState(syncedState);
+}
+
+export async function skipSubjectSyllabus(
+  subjectId: string
+): Promise<AcademicStoreState> {
+  const state = await ensureAcademicWorkspaceInitialized();
+  const existing = state.syllabusDocs.find((d) => d.subjectId === subjectId);
+  const now = new Date().toISOString();
+
+  if (existing?.localFileUri) {
+    deletePersistentPdf(existing.localFileUri);
+  }
+
+  const skippedDoc: SyllabusDocument = {
+    id: existing?.id ?? createUniqueId('syl'),
+    subjectId,
+    originalFileName: '',
+    localFileUri: '',
+    extractedText: '',
+    extractionStatus: 'manual_entry',
+    extractionMessage:
+      'Syllabus skipped — you can analyze previous-year question papers without uploading a syllabus.',
+    fileSize: 0,
+    sourceType: 'skipped',
+    isSkipped: true,
+    uploadedAt: existing?.uploadedAt ?? now,
+    updatedAt: now,
+  };
+
+  return saveAcademicState({
+    ...state,
+    syllabusDocs: existing
+      ? state.syllabusDocs.map((d) =>
+          d.subjectId === subjectId ? skippedDoc : d
+        )
+      : [...state.syllabusDocs, skippedDoc],
+  });
 }
 
 export async function removeSubjectSyllabusPdf(
@@ -355,6 +424,8 @@ export async function upsertSubjectPyqDocument(
     extractionMessage?: string;
     fileSize: number;
     pageCount?: number;
+    documentHash?: string;
+    pdfClassification?: PdfClassification;
   }
 ): Promise<AcademicStoreState> {
   const state = await ensureAcademicWorkspaceInitialized();
@@ -374,6 +445,10 @@ export async function upsertSubjectPyqDocument(
     extractionMessage: input.extractionMessage,
     fileSize: input.fileSize,
     pageCount: input.pageCount,
+    documentHash: input.documentHash ?? existing?.documentHash,
+    pdfClassification: input.pdfClassification ?? existing?.pdfClassification,
+    analysisStatus: existing?.analysisStatus ?? 'not_analyzed',
+    lastAnalyzedAt: existing?.lastAnalyzedAt,
     uploadedAt: existing?.uploadedAt ?? now,
     updatedAt: now,
   };
@@ -444,6 +519,260 @@ export async function runSubjectTopicAnalysis(
   });
 
   return { state: nextState, result };
+}
+
+export async function saveSubjectAiAnalysisResult(
+  subjectId: string,
+  analysis: SubjectAiAnalysisResult
+): Promise<AcademicStoreState> {
+  const state = await ensureAcademicWorkspaceInitialized();
+  const existingTopicResult = state.subjectTopics[subjectId];
+  const existingTopics = existingTopicResult?.topics ?? [];
+
+  // Preserve manual topic renames and priority overrides if user already edited them
+  const mergedTopics = analysis.topics.map((freshTopic) => {
+    const manualMatch = existingTopics.find(
+      (old) =>
+        old.isManuallyEdited &&
+        (old.id === freshTopic.id ||
+          (old.originalTopicName &&
+            old.originalTopicName.toLowerCase() ===
+              freshTopic.topicName.toLowerCase()) ||
+          old.topicName.toLowerCase() === freshTopic.topicName.toLowerCase())
+    );
+    if (!manualMatch) {
+      return freshTopic;
+    }
+    return {
+      ...freshTopic,
+      id: manualMatch.id,
+      topicName: manualMatch.topicName,
+      originalTopicName:
+        manualMatch.originalTopicName ?? freshTopic.topicName,
+      priority: manualMatch.priority,
+      relatedKeywords: Array.from(
+        new Set([
+          ...freshTopic.relatedKeywords,
+          ...manualMatch.relatedKeywords,
+        ])
+      ),
+      confidence: manualMatch.confidence ?? freshTopic.confidence,
+      isManuallyEdited: true,
+    };
+  });
+
+  const topicResult: TopicAnalysisResult = {
+    version: CURRENT_DATA_VERSION,
+    topics: mergedTopics,
+    analyzedAt: analysis.analyzedAt,
+    materialsUpdatedAt: analysis.analyzedAt,
+    totalPyqsAnalyzed: analysis.papersAnalyzed,
+    providerName:
+      analysis.provider === 'gemini'
+        ? 'Cloud AI Analyzer'
+        : 'Local Keyword Analyzer (Offline Fallback)',
+  };
+
+  const now = analysis.analyzedAt || new Date().toISOString();
+  const nextPyqDocs = state.pyqDocs.map((doc) =>
+    doc.subjectId === subjectId
+      ? {
+          ...doc,
+          analysisStatus:
+            analysis.provider === 'gemini'
+              ? ('ai_completed' as const)
+              : ('local_fallback' as const),
+          lastAnalyzedAt: now,
+        }
+      : doc
+  );
+
+  return saveAcademicState({
+    ...state,
+    pyqDocs: nextPyqDocs,
+    subjectTopics: {
+      ...state.subjectTopics,
+      [subjectId]: topicResult,
+    },
+    subjectAiAnalyses: {
+      ...state.subjectAiAnalyses,
+      [subjectId]: {
+        ...analysis,
+        topics: mergedTopics,
+      },
+    },
+  });
+}
+
+export async function runOfflineFallbackSubjectAnalysis(params: {
+  subjectId: string;
+  analysisMode: AnalysisMode;
+}): Promise<{ state: AcademicStoreState; aiResult: SubjectAiAnalysisResult }> {
+  const { state, result } = await runSubjectTopicAnalysis(
+    params.subjectId,
+    false
+  );
+  const subject = state.subjects.find((s) => s.id === params.subjectId)!;
+  const pyqs = state.pyqDocs.filter((d) => d.subjectId === params.subjectId);
+  const syllabusDoc = state.syllabusDocs.find(
+    (d) => d.subjectId === params.subjectId
+  );
+
+  const examYears = Array.from(
+    new Set(pyqs.map((p) => p.examYear.trim()).filter(Boolean))
+  ).sort((a, b) => b.localeCompare(a));
+
+  const aiResult: SubjectAiAnalysisResult = {
+    subjectId: subject.id,
+    subjectShortCode: subject.shortCode,
+    subjectName: subject.name,
+    provider: 'local_fallback',
+    modelName: 'local-keyword-analyzer',
+    cached: false,
+    cacheKey: `local_${subject.id}_${Date.now()}`,
+    analyzedAt: result.analyzedAt,
+    papersAnalyzed: result.totalPyqsAnalyzed,
+    examYears,
+    totalQuestionsIdentified: result.topics.reduce(
+      (sum, t) => sum + t.matchedQuestions.length,
+      0
+    ),
+    repeatedConceptsCount: result.topics.filter((t) => t.frequencyCount >= 2)
+      .length,
+    diagramQuestionsCount: 0,
+    analysisMode: params.analysisMode,
+    hasSyllabusContext: Boolean(syllabusDoc?.extractedText.trim()),
+    scannedVisualFallbackUsed: false,
+    topics: result.topics,
+    questions: [],
+    exactRepeatedQuestions: [],
+    conceptualRepetitions: [],
+    numericalPatterns: [],
+    diagramQuestions: [],
+    importantPatterns: [],
+    suggestedPreparation: {
+      topicsToStudyFirst: result.topics
+        .filter((t) => t.priority === 'High')
+        .slice(0, 5)
+        .map((t) => t.topicName),
+      questionsToPractice: result.topics
+        .flatMap((t) => t.matchedQuestions.slice(0, 1))
+        .slice(0, 5)
+        .map((q) => `${q.yearLabel}: ${q.questionText.slice(0, 90)}`),
+      diagramsToUnderstand: [],
+      weakAreasToRevise: result.topics
+        .filter((t) => t.priority === 'Medium')
+        .slice(0, 4)
+        .map((t) => t.topicName),
+      limitedEvidenceTopics: result.topics
+        .filter((t) => t.frequencyCount <= 1)
+        .slice(0, 5)
+        .map((t) => t.topicName),
+      disclaimer:
+        'Generated using Offline Local Keyword Analysis (not Cloud AI Vision). Scanned images/diagrams are not inspected in offline mode.',
+    },
+    warnings: [
+      'Generated using offline local keyword fallback. Connect to your AI backend to analyze scanned PDFs and engineering diagrams.',
+    ],
+  };
+
+  const saved = await saveSubjectAiAnalysisResult(params.subjectId, aiResult);
+  return { state: saved, aiResult };
+}
+
+export async function saveCombinedSyllabusMappingRecord(
+  doc: Omit<CombinedSyllabusDocument, 'id' | 'uploadedAt' | 'updatedAt'> & {
+    id?: string;
+  }
+): Promise<{ state: AcademicStoreState; record: CombinedSyllabusDocument }> {
+  const state = await ensureAcademicWorkspaceInitialized();
+  const existing = state.combinedSyllabi.find(
+    (c) => c.id === doc.id || c.profileId === doc.profileId
+  );
+  const now = new Date().toISOString();
+
+  if (
+    existing?.localFileUri &&
+    doc.localFileUri &&
+    existing.localFileUri !== doc.localFileUri
+  ) {
+    deletePersistentPdf(existing.localFileUri);
+  }
+
+  const record: CombinedSyllabusDocument = {
+    ...doc,
+    id: doc.id ?? existing?.id ?? createUniqueId('combsyl'),
+    uploadedAt: existing?.uploadedAt ?? now,
+    updatedAt: now,
+  };
+
+  const nextCombined = existing
+    ? state.combinedSyllabi.map((c) => (c.id === existing.id ? record : c))
+    : [...state.combinedSyllabi, record];
+
+  const nextState = await saveAcademicState({
+    ...state,
+    combinedSyllabi: nextCombined,
+  });
+  return { state: nextState, record };
+}
+
+export async function applyCombinedSyllabusMappingsToSubjects(
+  combinedDocId: string,
+  mappings: CombinedSyllabusMappingItem[]
+): Promise<AcademicStoreState> {
+  let state = await ensureAcademicWorkspaceInitialized();
+  const combined = state.combinedSyllabi.find((c) => c.id === combinedDocId);
+  if (!combined) {
+    return state;
+  }
+
+  const now = new Date().toISOString();
+  const updatedMappings = mappings.map((m) => ({ ...m, applied: true }));
+
+  // Store mappings separately per subject without duplicating the combined PDF binary
+  const nextSyllabusDocs = [...state.syllabusDocs];
+  for (const mapping of updatedMappings) {
+    if (!mapping.extractedSyllabusText.trim()) continue;
+    const existingIdx = nextSyllabusDocs.findIndex(
+      (d) => d.subjectId === mapping.subjectId
+    );
+    const prev = existingIdx >= 0 ? nextSyllabusDocs[existingIdx] : undefined;
+
+    const sylDoc: SyllabusDocument = {
+      id: prev?.id ?? createUniqueId('syl'),
+      subjectId: mapping.subjectId,
+      originalFileName: combined.originalFileName,
+      localFileUri: '',
+      extractedText: mapping.extractedSyllabusText.trim(),
+      extractionStatus: 'extraction_completed',
+      extractionMessage: `Mapped from Combined Semester Syllabus (${combined.originalFileName || 'Semester Syllabus'}). PDF is shared without duplication.`,
+      fileSize: 0,
+      documentHash: combined.documentHash,
+      sourceType: 'combined_syllabus',
+      isSkipped: false,
+      uploadedAt: prev?.uploadedAt ?? now,
+      updatedAt: now,
+    };
+
+    if (existingIdx >= 0) {
+      nextSyllabusDocs[existingIdx] = sylDoc;
+    } else {
+      nextSyllabusDocs.push(sylDoc);
+    }
+  }
+
+  state = {
+    ...state,
+    syllabusDocs: nextSyllabusDocs,
+    combinedSyllabi: state.combinedSyllabi.map((c) =>
+      c.id === combinedDocId
+        ? { ...c, mappings: updatedMappings, updatedAt: now }
+        : c
+    ),
+  };
+
+  return saveAcademicState(state);
 }
 
 export async function updateSubjectManualTopic(

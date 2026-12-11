@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -14,6 +14,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AiAnalysisProgressModal } from '@/components/AiAnalysisProgressModal';
+import { AiConsentModal } from '@/components/AiConsentModal';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { ExtractionStatusBadge } from '@/components/ExtractionStatusBadge';
 import { PrimaryButton } from '@/components/PrimaryButton';
@@ -25,19 +27,32 @@ import {
   pickAndProcessPdfDocument,
   retryStoredPdfExtraction,
 } from '@/services/documentManagerService';
+import {
+  analyzeSubjectPyqsWithGemini,
+  GeminiBackendError,
+} from '@/services/geminiBackendService';
 import { formatFileSize } from '@/services/pdfPickerService';
 import {
   deleteSubjectPyqDocument,
   getInitializedAcademicState,
   removeSubjectSyllabusPdf,
-  runSubjectTopicAnalysis,
+  runOfflineFallbackSubjectAnalysis,
+  saveSubjectAiAnalysisResult,
   saveSubjectSyllabusDocument,
+  skipSubjectSyllabus,
   upsertSubjectPyqDocument,
 } from '@/services/subjectService';
 import {
+  loadUserPreferences,
+  updateAiPreferences,
+} from '@/storage/preferencesStorage';
+import {
+  AnalysisMode,
+  CombinedSyllabusDocument,
   ExtractionStatus,
   PyqDocument,
   Subject,
+  SubjectAiAnalysisResult,
   SyllabusDocument,
 } from '@/types/planner';
 
@@ -63,6 +78,19 @@ export function SubjectDetailScreen() {
   const [pyqProgressMsg, setPyqProgressMsg] = useState<string | null>(null);
 
   const [analyzing, setAnalyzing] = useState(false);
+  const [combinedSyllabus, setCombinedSyllabus] =
+    useState<CombinedSyllabusDocument | null>(null);
+  const [savedAiAnalysis, setSavedAiAnalysis] =
+    useState<SubjectAiAnalysisResult | null>(null);
+  const [consentVisible, setConsentVisible] = useState(false);
+  const [progressVisible, setProgressVisible] = useState(false);
+  const [progressStageIndex, setProgressStageIndex] = useState(0);
+  const [progressStageMessage, setProgressStageMessage] = useState(
+    'Preparing PDFs...'
+  );
+  const [aiErrorMessage, setAiErrorMessage] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmRemoveSyllabusPdf, setConfirmRemoveSyllabusPdf] =
@@ -83,11 +111,20 @@ export function SubjectDetailScreen() {
       const foundSyl =
         state.syllabusDocs.find((d) => d.subjectId === id) ?? null;
       const foundPyqs = state.pyqDocs.filter((d) => d.subjectId === id);
+      const foundCombined = foundSubject
+        ? state.combinedSyllabi.find(
+            (c) => c.profileId === foundSubject.profileId
+          ) ?? null
+        : null;
 
       setSubject(foundSubject);
       setSyllabusDoc(foundSyl);
       setSyllabusText(foundSyl?.extractedText ?? '');
       setPyqDrafts(foundPyqs);
+      setCombinedSyllabus(foundCombined);
+      setSavedAiAnalysis(
+        foundSubject ? state.subjectAiAnalyses[foundSubject.id] ?? null : null
+      );
     } finally {
       setLoading(false);
     }
@@ -144,6 +181,10 @@ export function SubjectDetailScreen() {
         extractionMessage: outcome.extractionMessage,
         fileSize: outcome.fileSize ?? 0,
         pageCount: outcome.pageCount,
+        documentHash: outcome.documentHash,
+        pdfClassification: outcome.pdfClassification,
+        sourceType: 'subject_pdf',
+        isSkipped: false,
       });
 
       const updatedSyl =
@@ -303,10 +344,12 @@ export function SubjectDetailScreen() {
         originalFileName: fileName,
         localFileUri: outcome.localFileUri ?? '',
         extractedText: outcome.extractedText ?? '',
-        extractionStatus: outcome.extractionStatus ?? 'extraction_completed',
+        extractionStatus: outcome.extractionStatus ?? 'pdf_selected',
         extractionMessage: outcome.extractionMessage,
         fileSize: outcome.fileSize ?? 0,
         pageCount: outcome.pageCount,
+        documentHash: outcome.documentHash,
+        pdfClassification: outcome.pdfClassification,
       });
 
       setPyqDrafts(nextState.pyqDocs.filter((d) => d.subjectId === subject.id));
@@ -387,10 +430,12 @@ export function SubjectDetailScreen() {
           outcome.extractedText && outcome.extractedText.trim().length > 0
             ? outcome.extractedText
             : paper.extractedText,
-        extractionStatus: outcome.extractionStatus ?? 'extraction_completed',
+        extractionStatus: outcome.extractionStatus ?? 'pdf_selected',
         extractionMessage: outcome.extractionMessage,
         fileSize: outcome.fileSize ?? paper.fileSize,
         pageCount: outcome.pageCount ?? paper.pageCount,
+        documentHash: outcome.documentHash ?? paper.documentHash,
+        pdfClassification: outcome.pdfClassification ?? paper.pdfClassification,
       });
 
       setPyqDrafts(nextState.pyqDocs.filter((d) => d.subjectId === subject.id));
@@ -505,31 +550,183 @@ export function SubjectDetailScreen() {
     setStatusMessage('PYQ paper deleted.');
   };
 
-  const handleAnalyzeSubjectTopics = async () => {
-    if (!subject) {
-      return;
+  const getCombinedMappingForSubject = (): string => {
+    if (!subject || !combinedSyllabus) return '';
+    return (
+      combinedSyllabus.mappings.find((m) => m.subjectId === subject.id)
+        ?.extractedSyllabusText ?? ''
+    );
+  };
+
+  const resolveAnalysisMode = (): AnalysisMode => {
+    const combinedText = getCombinedMappingForSubject();
+    if (
+      syllabusDoc?.sourceType === 'combined_syllabus' &&
+      !syllabusDoc?.isSkipped &&
+      (syllabusText.trim() || combinedText.trim())
+    ) {
+      return 'combined_syllabus_pyq';
     }
+    if (
+      !syllabusDoc?.isSkipped &&
+      (syllabusText.trim().length > 0 || Boolean(syllabusDoc?.localFileUri))
+    ) {
+      return 'subject_syllabus_pyq';
+    }
+    return 'pyq_only';
+  };
+
+  const handleSkipSyllabusForNow = async () => {
+    if (!subject) return;
+    setErrorMessage(null);
+    const nextState = await skipSubjectSyllabus(subject.id);
+    const updatedSyl =
+      nextState.syllabusDocs.find((d) => d.subjectId === subject.id) ?? null;
+    setSyllabusDoc(updatedSyl);
+    setSyllabusText('');
+    setStatusMessage(
+      'Syllabus skipped — you can analyze previous-year question papers without uploading a syllabus.'
+    );
+  };
+
+  const getUsablePyqDrafts = (): PyqDocument[] => {
+    return pyqDrafts.filter(
+      (p) => Boolean(p.localFileUri) || p.extractedText.trim().length > 0
+    );
+  };
+
+  const handleRunLocalFallback = async () => {
+    if (!subject) return;
+    setProgressVisible(false);
     setAnalyzing(true);
     setErrorMessage(null);
     setStatusMessage(null);
 
     try {
-      const { result } = await runSubjectTopicAnalysis(subject.id, false);
+      const { aiResult } = await runOfflineFallbackSubjectAnalysis({
+        subjectId: subject.id,
+        analysisMode: resolveAnalysisMode(),
+      });
+      setSavedAiAnalysis(aiResult);
       setStatusMessage(
-        `Analyzed ${result.topics.length} topic(s) for ${subject.shortCode}.`
+        `Offline local analysis finished (${aiResult.topics.length} topic(s)).`
       );
       router.push({
-        pathname: '/(tabs)/topics',
+        pathname: '/analysis-results',
         params: { subjectId: subject.id },
       });
     } catch (error) {
       setErrorMessage(
         error instanceof Error
           ? error.message
-          : 'Add syllabus text and at least one PYQ with text first.'
+          : 'Add at least one PYQ with readable text for offline local analysis, or use AI analysis for scanned PDFs.'
       );
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const executeGeminiAnalysis = async () => {
+    if (!subject) return;
+    const usablePyqs = getUsablePyqDrafts();
+    if (usablePyqs.length === 0) {
+      setErrorMessage(
+        `Upload at least one ${subject.shortCode} PYQ PDF or paste question paper text first.`
+      );
+      return;
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setAiErrorMessage(null);
+    setProgressStageIndex(0);
+    setProgressStageMessage('Preparing PDFs & paper metadata...');
+    setProgressVisible(true);
+
+    const stageTimer = setInterval(() => {
+      setProgressStageIndex((prev) => (prev < 4 ? prev + 1 : prev));
+    }, 1800);
+
+    try {
+      const mode = resolveAnalysisMode();
+      const { analysis } = await analyzeSubjectPyqsWithGemini({
+        subject,
+        analysisMode: mode,
+        syllabusDoc: syllabusDoc
+          ? { ...syllabusDoc, extractedText: syllabusText.trim() }
+          : syllabusText.trim()
+            ? {
+                id: createUniqueId('syl'),
+                subjectId: subject.id,
+                originalFileName: '',
+                localFileUri: '',
+                extractedText: syllabusText.trim(),
+                extractionStatus: 'manual_entry',
+                fileSize: 0,
+                uploadedAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+              }
+            : null,
+        combinedMappedSyllabusText: getCombinedMappingForSubject(),
+        pyqDocs: usablePyqs,
+        signal: controller.signal,
+        onStageChange: (msg) => {
+          setProgressStageMessage(msg);
+          setProgressStageIndex((prev) => Math.max(prev, 1));
+        },
+      });
+
+      clearInterval(stageTimer);
+      setProgressStageIndex(5);
+      setProgressStageMessage('Saving structured analysis results...');
+
+      const nextState = await saveSubjectAiAnalysisResult(subject.id, analysis);
+      setPyqDrafts(nextState.pyqDocs.filter((d) => d.subjectId === subject.id));
+      setSavedAiAnalysis(
+        nextState.subjectAiAnalyses[subject.id] ?? analysis
+      );
+      setProgressVisible(false);
+      setStatusMessage(
+        `AI analyzed ${analysis.papersAnalyzed} PYQ paper(s) and found ${analysis.topics.length} repeated topic(s).`
+      );
+      router.push({
+        pathname: '/analysis-results',
+        params: { subjectId: subject.id },
+      });
+    } catch (error) {
+      clearInterval(stageTimer);
+      if (
+        error instanceof GeminiBackendError &&
+        error.code === 'CANCELLED'
+      ) {
+        setProgressVisible(false);
+        setStatusMessage('AI analysis cancelled.');
+        return;
+      }
+      setAiErrorMessage(
+        error instanceof Error
+          ? error.message
+          : 'AI analysis could not finish. Try again or use Offline Local Analysis.'
+      );
+    }
+  };
+
+  const handleAnalyzeWithGeminiPress = async () => {
+    if (!subject) return;
+    setErrorMessage(null);
+    const usablePyqs = getUsablePyqDrafts();
+    if (usablePyqs.length === 0) {
+      setErrorMessage(
+        `Upload at least one ${subject.shortCode} PYQ PDF or paste question paper text first. Syllabus is optional.`
+      );
+      return;
+    }
+
+    const prefs = await loadUserPreferences();
+    if (prefs.aiConsentAccepted) {
+      await executeGeminiAnalysis();
+    } else {
+      setConsentVisible(true);
     }
   };
 
@@ -644,14 +841,30 @@ export function SubjectDetailScreen() {
               </View>
             ) : null}
 
-            {/* SECTION A: SYLLABUS */}
+            {/* SECTION A: SYLLABUS (OPTIONAL) */}
             <View style={styles.sectionHeadingRow}>
-              <Text style={[styles.sectionEyebrow, { color: colors.orange }]}>
-                SECTION A
-              </Text>
-              <Text style={[styles.sectionTitle, { color: colors.text }]}>
-                Syllabus
-              </Text>
+              <View style={styles.sectionTitleWithBadge}>
+                <View>
+                  <Text style={[styles.sectionEyebrow, { color: colors.orange }]}>
+                    SECTION A
+                  </Text>
+                  <Text style={[styles.sectionTitle, { color: colors.text }]}>
+                    Syllabus
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.optionalBadge,
+                    { backgroundColor: colors.lightOrangeSoft },
+                  ]}
+                >
+                  <Text
+                    style={[styles.optionalBadgeText, { color: colors.orange }]}
+                  >
+                    OPTIONAL
+                  </Text>
+                </View>
+              </View>
             </View>
 
             <View
@@ -666,10 +879,98 @@ export function SubjectDetailScreen() {
             >
               <View style={styles.cardTopRow}>
                 <Text style={[styles.cardTitle, { color: colors.text }]}>
-                  {subject.shortCode} Syllabus
+                  {subject.shortCode} Syllabus (3 Options)
                 </Text>
                 <ExtractionStatusBadge status={displaySyllabusStatus} />
               </View>
+
+              <View style={styles.syllabusModeRow}>
+                <Pressable
+                  onPress={handleUploadSyllabusPdf}
+                  disabled={syllabusBusy}
+                  style={[
+                    styles.syllabusOptionChip,
+                    {
+                      backgroundColor:
+                        syllabusDoc?.sourceType === 'subject_pdf'
+                          ? colors.lightOrangeSoft
+                          : colors.inputBg,
+                      borderColor:
+                        syllabusDoc?.sourceType === 'subject_pdf'
+                          ? colors.orange
+                          : colors.borderWarm,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="document-text-outline"
+                    size={15}
+                    color={colors.orange}
+                  />
+                  <Text style={[styles.syllabusOptionText, { color: colors.text }]}>
+                    Upload Subject Syllabus PDF
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => router.push('/combined-syllabus')}
+                  style={[
+                    styles.syllabusOptionChip,
+                    {
+                      backgroundColor:
+                        syllabusDoc?.sourceType === 'combined_syllabus'
+                          ? colors.lightOrangeSoft
+                          : colors.inputBg,
+                      borderColor:
+                        syllabusDoc?.sourceType === 'combined_syllabus'
+                          ? colors.orange
+                          : colors.borderWarm,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="layers-outline"
+                    size={15}
+                    color={colors.orange}
+                  />
+                  <Text style={[styles.syllabusOptionText, { color: colors.text }]}>
+                    Upload Combined Semester Syllabus
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={handleSkipSyllabusForNow}
+                  style={[
+                    styles.syllabusOptionChip,
+                    {
+                      backgroundColor: syllabusDoc?.isSkipped
+                        ? colors.lightOrangeSoft
+                        : colors.inputBg,
+                      borderColor: syllabusDoc?.isSkipped
+                        ? colors.orange
+                        : colors.borderWarm,
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="play-skip-forward-outline"
+                    size={15}
+                    color={colors.orange}
+                  />
+                  <Text style={[styles.syllabusOptionText, { color: colors.text }]}>
+                    Skip Syllabus for Now
+                  </Text>
+                </Pressable>
+              </View>
+
+              {syllabusDoc?.isSkipped || !syllabusText.trim() ? (
+                <Text
+                  style={[styles.skipNotice, { color: colors.textSecondary }]}
+                >
+                  You can analyze previous-year question papers without uploading
+                  a syllabus.
+                </Text>
+              ) : null}
 
               <View
                 style={[
@@ -938,15 +1239,105 @@ export function SubjectDetailScreen() {
               </View>
             )}
 
-            <PrimaryButton
-              label={`Analyze ${subject.shortCode} Topics`}
-              icon="analytics-outline"
-              onPress={handleAnalyzeSubjectTopics}
-              loading={analyzing}
-            />
+            {/* Pre-flight Analysis & Action Card */}
+            <View
+              style={[
+                styles.card,
+                CardShadow,
+                { backgroundColor: colors.card, borderColor: colors.borderWarm },
+              ]}
+            >
+              <Text style={[styles.cardTitle, { color: colors.text }]}>
+                Analyze {subject.shortCode} PYQs
+              </Text>
+              <Text style={[styles.noPdfText, { color: colors.textSecondary }]}>
+                Subject: {subject.shortCode} – {subject.name}
+                {'\n'}PYQs ready: {getUsablePyqDrafts().length} paper(s)
+                {pyqDrafts.some((p) => p.examYear.trim())
+                  ? ` (${Array.from(
+                      new Set(
+                        pyqDrafts.map((p) => p.examYear.trim()).filter(Boolean)
+                      )
+                    ).join(', ')})`
+                  : ''}
+                {'\n'}Mode:{' '}
+                {resolveAnalysisMode() === 'pyq_only'
+                  ? 'PYQ-Only Analysis (Syllabus skipped/optional)'
+                  : resolveAnalysisMode() === 'combined_syllabus_pyq'
+                    ? 'Combined Semester Syllabus + PYQs'
+                    : 'Subject Syllabus + PYQs'}
+              </Text>
+
+              <PrimaryButton
+                label="Analyze PYQs with AI"
+                icon="sparkles-outline"
+                onPress={handleAnalyzeWithGeminiPress}
+                loading={analyzing}
+              />
+
+              {savedAiAnalysis ? (
+                <PrimaryButton
+                  label="View Latest Analysis Results"
+                  icon="analytics-outline"
+                  variant="secondary"
+                  onPress={() =>
+                    router.push({
+                      pathname: '/analysis-results',
+                      params: { subjectId: subject.id },
+                    })
+                  }
+                />
+              ) : null}
+
+              <PrimaryButton
+                label="Run Offline Local Analysis (Text Only)"
+                icon="hardware-chip-outline"
+                variant="outline"
+                onPress={handleRunLocalFallback}
+                disabled={analyzing}
+              />
+            </View>
           </ScrollView>
         </KeyboardAvoidingView>
       )}
+
+      <AiConsentModal
+        visible={consentVisible}
+        subjectLabel={subject ? `${subject.shortCode} – ${subject.name}` : ''}
+        paperCount={getUsablePyqDrafts().length}
+        hasSyllabusContext={resolveAnalysisMode() !== 'pyq_only'}
+        onAcceptGemini={async () => {
+          setConsentVisible(false);
+          await updateAiPreferences({
+            aiConsentAccepted: true,
+            aiConsentAcceptedAt: new Date().toISOString(),
+          });
+          await executeGeminiAnalysis();
+        }}
+        onUseLocalFallback={async () => {
+          setConsentVisible(false);
+          await handleRunLocalFallback();
+        }}
+        onCancel={() => setConsentVisible(false)}
+      />
+
+      <AiAnalysisProgressModal
+        visible={progressVisible}
+        subjectLabel={subject?.shortCode ?? ''}
+        activeStageIndex={progressStageIndex}
+        stageMessage={progressStageMessage}
+        errorMessage={aiErrorMessage}
+        canOfferLocalFallback
+        onCancel={() => {
+          abortControllerRef.current?.abort();
+          setProgressVisible(false);
+        }}
+        onFallbackLocal={handleRunLocalFallback}
+        onRetry={() => {
+          setAiErrorMessage(null);
+          executeGeminiAnalysis();
+        }}
+      />
 
       <ConfirmDialog
         visible={confirmRemoveSyllabusPdf}
@@ -1037,6 +1428,43 @@ const styles = StyleSheet.create({
   },
   sectionHeadingRow: {
     gap: 2,
+  },
+  sectionTitleWithBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  optionalBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+  },
+  optionalBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  syllabusModeRow: {
+    gap: Spacing.xs,
+  },
+  syllabusOptionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: 9,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
+  syllabusOptionText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  skipNotice: {
+    fontSize: 12,
+    lineHeight: 17,
+    fontStyle: 'italic',
   },
   sectionEyebrow: {
     fontSize: 11,

@@ -35,6 +35,12 @@ yarn-error.*
 .env
 .env.*
 .env*.local
+server/.env
+server/.env.*
+!.env.example
+!server/.env.example
+server/.cache/
+server/dist/
 credentials.json
 *.keystore
 

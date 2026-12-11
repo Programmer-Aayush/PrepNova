@@ -103,6 +103,17 @@ Module._load = function patchedLoad(request, parent, isMain) {
       },
     };
   }
+  if (request === 'expo-file-system/legacy') {
+    return {
+      readAsStringAsync: async (uri) => {
+        const bytes = mockFiles.get(uri);
+        if (!bytes) {
+          throw new Error(`Missing mock file: ${uri}`);
+        }
+        return Buffer.from(bytes).toString('base64');
+      },
+    };
+  }
   if (request === 'expo-sharing') {
     return {
       isAvailableAsync: async () => false,
@@ -568,7 +579,7 @@ describe('Backup Validation, Restore & Theme Persistence', () => {
     await updateThemePreference('dark');
 
     const backup = await buildFullBackupPayload();
-    assert.equal(backup.backupVersion, 2);
+    assert.equal(backup.backupVersion, 3);
     assert.equal(backup.app, 'pyq-revision-planner');
 
     const backupJson = JSON.stringify(backup);
@@ -905,5 +916,206 @@ describe('Task 6: PDF Validation, Extraction, OCR & Multi-Subject Planner', () =
     );
     assert.ok(restoredSyl?.localFileUri);
     assert.equal(mockFiles.has(restoredSyl.localFileUri), true);
+  });
+});
+
+describe('Task 7: Optional Syllabus, Scanned PYQ Persistence, Combined Mapping & API Security', () => {
+  it('analyzes PYQs cleanly without syllabus text (PYQ-Only mode) and updates status', async () => {
+    const fsNode = require('node:fs');
+    const pathNode = require('node:path');
+    const {
+      skipSubjectSyllabus,
+      saveSubjectAiAnalysisResult,
+      upsertSubjectPyqDocument,
+      applyCombinedSyllabusMappingsToSubjects,
+      saveCombinedSyllabusMappingRecord,
+    } = require('@/services/subjectService');
+    const {
+      computeSubjectMaterialStatus,
+    } = require('@/services/academicPresetService');
+    const {
+      splitCombinedSyllabusLocally,
+    } = require('@/services/geminiBackendService');
+    const {
+      analyzeSubjectTopics,
+    } = require('@/services/topicAnalysisService');
+
+    const state = await getInitializedAcademicState();
+    const em = state.subjects.find((s) => s.shortCode === 'EM');
+    const bee = state.subjects.find((s) => s.shortCode === 'BEE');
+    assert.ok(em && bee);
+
+    // 1. Skip syllabus explicitly and confirm saving a scanned PYQ without extracted text works
+    await skipSubjectSyllabus(em.id);
+    const scannedPdf = buildSyntheticPdf([''], { scannedImage: true });
+    const pyqSavedState = await upsertSubjectPyqDocument(em.id, {
+      examYear: '2024',
+      paperTitle: 'EM May 2024 Scanned',
+      originalFileName: 'em-2024.pdf',
+      localFileUri: 'doc://subject_pdfs/' + em.id + '/scanned.pdf',
+      extractedText: '',
+      extractionStatus: 'pdf_selected',
+      pdfClassification: 'scanned',
+      fileSize: scannedPdf.length,
+      pageCount: 2,
+    });
+
+    const savedPyq = pyqSavedState.pyqDocs.find((d) => d.subjectId === em.id);
+    assert.ok(savedPyq);
+    assert.equal(savedPyq.pdfClassification, 'scanned');
+
+    // 2. Also allow offline PYQ-only local analysis when PYQ has text & NO syllabus
+    const textPyqResult = await analyzeSubjectTopics({
+      subjectId: bee.id,
+      subjectShortCode: bee.shortCode,
+      syllabusText: '',
+      pyqDocs: [
+        {
+          id: 'p1',
+          examYear: '2024',
+          paperTitle: '2024 End Sem',
+          extractedText: 'Q1 Derive Thevenin equivalent theorem for DC circuit.\nQ2 Draw Phasor diagram for RLC series resonance.',
+        },
+        {
+          id: 'p2',
+          examYear: '2023',
+          paperTitle: '2023 End Sem',
+          extractedText: 'Q1 State Thevenin equivalent theorem and find load current.\nQ2 Explain RLC series resonance condition.',
+        },
+      ],
+      existingResult: null,
+      materialsUpdatedAt: '2026-12-10T02:00:00.000Z',
+    });
+    assert.ok(textPyqResult.topics.length > 0);
+    assert.match(textPyqResult.providerName, /PYQ-Only|Offline/i);
+
+    // 3. Save AI analysis result and verify subject status marks Analysis Completed without syllabus
+    const afterAi = await saveSubjectAiAnalysisResult(em.id, {
+      subjectId: em.id,
+      subjectShortCode: 'EM',
+      subjectName: em.name,
+      provider: 'gemini',
+      modelName: 'gemini-3.5-flash-lite',
+      cached: false,
+      cacheKey: 'hash_em_1',
+      analyzedAt: '2026-12-10T03:00:00.000Z',
+      papersAnalyzed: 1,
+      examYears: ['2024'],
+      totalQuestionsIdentified: 1,
+      repeatedConceptsCount: 1,
+      diagramQuestionsCount: 1,
+      analysisMode: 'pyq_only',
+      hasSyllabusContext: false,
+      scannedVisualFallbackUsed: true,
+      topics: [
+        {
+          id: `${em.id}__fbd`,
+          subjectId: em.id,
+          subjectShortCode: 'EM',
+          topicName: 'Free Body Diagrams',
+          moduleName: 'Equilibrium',
+          frequencyCount: 3,
+          appearedInYears: ['2024'],
+          priority: 'High',
+          priorityReason: 'Repeated beam FBD problems',
+          matchedQuestions: [],
+          relatedKeywords: ['fbd', 'beam'],
+        },
+      ],
+      questions: [],
+      exactRepeatedQuestions: [],
+      conceptualRepetitions: [],
+      numericalPatterns: [],
+      diagramQuestions: [],
+      importantPatterns: [],
+      suggestedPreparation: {
+        topicsToStudyFirst: ['Free Body Diagrams'],
+        questionsToPractice: [],
+        diagramsToUnderstand: [],
+        weakAreasToRevise: [],
+        limitedEvidenceTopics: [],
+        disclaimer: 'Historical trend only.',
+      },
+      warnings: [],
+    });
+
+    const status = computeSubjectMaterialStatus({
+      syllabusDoc: afterAi.syllabusDocs.find((d) => d.subjectId === em.id),
+      pyqDocs: afterAi.pyqDocs.filter((d) => d.subjectId === em.id),
+      topicsResult: afterAi.subjectTopics[em.id],
+    });
+    assert.equal(status, 'Analysis Completed');
+
+    // 4. Combined semester syllabus local splitter & per-subject mapping without file duplication
+    const split = splitCombinedSyllabusLocally(
+      'AM1: Matrices and Eigenvalues, Differential Calculus\nBEE: DC Circuits, AC Phasor Analysis, Transformers',
+      [
+        state.subjects.find((s) => s.shortCode === 'AM1'),
+        bee,
+      ].filter(Boolean)
+    );
+    assert.equal(split.mappings.length, 2);
+
+    const { record } = await saveCombinedSyllabusMappingRecord({
+      profileId: state.activeProfileId,
+      originalFileName: 'sem1-combined.pdf',
+      localFileUri: 'doc://subject_pdfs/combined/c1.pdf',
+      extractedFullText: 'AM1 & BEE combined',
+      extractionStatus: 'extraction_completed',
+      fileSize: 1024,
+      mappings: split.mappings,
+      unassignedSections: [],
+    });
+    const afterApply = await applyCombinedSyllabusMappingsToSubjects(
+      record.id,
+      record.mappings
+    );
+    const beeSyl = afterApply.syllabusDocs.find((d) => d.subjectId === bee.id);
+    assert.equal(beeSyl?.sourceType, 'combined_syllabus');
+    assert.equal(beeSyl?.localFileUri, '');
+    assert.match(beeSyl?.extractedText ?? '', /DC Circuits/);
+
+    // 5. Strict client security & single-AI-provider verification
+    const clientPkg = fsNode.readFileSync(
+      pathNode.resolve(__dirname, '../package.json'),
+      'utf8'
+    );
+    const serverPkg = fsNode.readFileSync(
+      pathNode.resolve(__dirname, '../server/package.json'),
+      'utf8'
+    );
+    assert.equal(/openai|anthropic|groq|deepseek/i.test(clientPkg), false);
+    assert.equal(/openai|anthropic|groq|deepseek/i.test(serverPkg), false);
+    assert.match(serverPkg, /@google\/genai/);
+  });
+
+  it('decodes base64 PDFs and falls back cleanly when primary File API fails on Android URIs', async () => {
+    const {
+      decodeBase64ToBytes,
+      readPickedUriBytes,
+    } = require('@/services/pdfPickerService');
+
+    const sampleBytes = buildSyntheticPdf(['Q1 Fallback Test Content']);
+    const b64 = Buffer.from(sampleBytes).toString('base64');
+    const decoded = decodeBase64ToBytes(b64);
+    assert.deepEqual(Array.from(decoded), Array.from(sampleBytes));
+
+    // Simulate a URI where MockFile.bytes() fails (e.g. Android unscoped cacheDir permission error)
+    // but legacyFS/fetch fallback still reads the content cleanly.
+    const uncachedContentUri = 'content://com.android.providers.downloads/doc/123';
+    mockFiles.set(uncachedContentUri, sampleBytes);
+    const origBytes = MockFile.prototype.bytes;
+    MockFile.prototype.bytes = async function () {
+      if (this.uri.startsWith('content://')) {
+        throw new Error('InvalidPermissionException');
+      }
+      return origBytes.call(this);
+    };
+    try {
+      const resolved = await readPickedUriBytes(uncachedContentUri);
+      assert.deepEqual(Array.from(resolved), Array.from(sampleBytes));
+    } finally {
+      MockFile.prototype.bytes = origBytes;
+    }
   });
 });

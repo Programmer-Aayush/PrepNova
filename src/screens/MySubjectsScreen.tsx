@@ -283,6 +283,13 @@ export function MySubjectsScreen() {
             </View>
           ) : null}
 
+          <PrimaryButton
+            label="Upload Combined Semester Syllabus (Optional)"
+            icon="layers-outline"
+            variant="outline"
+            onPress={() => router.push('/combined-syllabus')}
+          />
+
           {/* Unassigned Legacy Materials Migration Section */}
           {state.unassigned &&
           (state.unassigned.syllabusText || state.unassigned.pyqs.length > 0) ? (

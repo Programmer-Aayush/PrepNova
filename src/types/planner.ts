@@ -1,7 +1,7 @@
 import { ThemeMode } from '@/constants/theme';
 
-export const CURRENT_DATA_VERSION = 3;
-export const BACKUP_FORMAT_VERSION = 2;
+export const CURRENT_DATA_VERSION = 4;
+export const BACKUP_FORMAT_VERSION = 3;
 
 export interface PyqPaper {
   id: string;
@@ -79,6 +79,19 @@ export interface Subject {
   updatedAt: string;
 }
 
+export type PdfClassification = 'digital' | 'scanned' | 'hybrid' | 'manual';
+
+export type AnalysisMode =
+  | 'pyq_only'
+  | 'subject_syllabus_pyq'
+  | 'combined_syllabus_pyq';
+
+export type SyllabusSourceType =
+  | 'subject_pdf'
+  | 'combined_syllabus'
+  | 'manual'
+  | 'skipped';
+
 export interface SyllabusDocument {
   id: string;
   subjectId: string;
@@ -89,6 +102,10 @@ export interface SyllabusDocument {
   extractionMessage?: string;
   fileSize: number;
   pageCount?: number;
+  documentHash?: string;
+  pdfClassification?: PdfClassification;
+  sourceType?: SyllabusSourceType;
+  isSkipped?: boolean;
   uploadedAt: string;
   updatedAt: string;
 }
@@ -105,6 +122,15 @@ export interface PyqDocument {
   extractionMessage?: string;
   fileSize: number;
   pageCount?: number;
+  documentHash?: string;
+  pdfClassification?: PdfClassification;
+  analysisStatus?:
+    | 'not_analyzed'
+    | 'analyzing'
+    | 'ai_completed'
+    | 'local_fallback'
+    | 'failed';
+  lastAnalyzedAt?: string;
   uploadedAt: string;
   updatedAt: string;
 }
@@ -134,6 +160,13 @@ export interface TopicMatchedQuestion {
   questionText: string;
 }
 
+export interface TopicPageReference {
+  paperId: string;
+  examYear: string;
+  pageNumber: number;
+  questionNumber?: string;
+}
+
 export interface TopicAnalysisItem {
   id: string;
   subjectId?: string;
@@ -144,10 +177,15 @@ export interface TopicAnalysisItem {
   frequencyCount: number;
   appearedInYears: string[];
   priority: TopicPriority;
+  priorityReason?: string;
+  trendLabel?: string;
   matchedQuestions: TopicMatchedQuestion[];
+  supportingQuestionIds?: string[];
+  pageReferences?: TopicPageReference[];
   relatedKeywords: string[];
   confidence?: ConfidenceLevel;
   isManuallyEdited?: boolean;
+  analysisSource?: 'gemini' | 'local_fallback';
 }
 
 export interface TopicAnalysisResult {
@@ -215,6 +253,11 @@ export interface UserPreferences {
   studentName: string;
   themeMode: ThemeMode;
   defaultDailyHours?: DailyStudyHours;
+  aiConsentAccepted?: boolean;
+  aiConsentAcceptedAt?: string;
+  aiBackendUrl?: string;
+  aiClientToken?: string;
+  aiClientId?: string;
 }
 
 export interface ProgressSnapshot {
@@ -239,6 +282,160 @@ export interface ProgressSnapshot {
   }[];
 }
 
+export type QuestionCategory =
+  | 'Theory'
+  | 'Numerical'
+  | 'Derivation'
+  | 'Diagram-based'
+  | 'Circuit-based'
+  | 'Graph-based'
+  | 'Chemical structure or reaction-based'
+  | 'Case study'
+  | 'Short answer'
+  | 'Long answer'
+  | 'Multi-step problems';
+
+export interface ExtractedPyqQuestion {
+  id: string;
+  subjectId: string;
+  paperId: string;
+  examYear: string;
+  pageNumber: number;
+  questionNumber: string;
+  questionText: string;
+  relatedTopic: string;
+  moduleName: string;
+  categories: QuestionCategory[];
+  difficulty: 'Easy' | 'Medium' | 'Hard';
+  marks?: string;
+  hasVisualContent: boolean;
+  diagramDescription?: string;
+  formulasOrConcepts: string[];
+  extractionConfidence: ConfidenceLevel;
+}
+
+export interface RepeatedQuestionGroup {
+  id: string;
+  canonicalQuestion: string;
+  topicName: string;
+  occurrences: {
+    paperId: string;
+    examYear: string;
+    pageNumber: number;
+    questionNumber: string;
+    questionExcerpt: string;
+  }[];
+  explanation: string;
+}
+
+export interface NumericalPatternItem {
+  id: string;
+  patternTitle: string;
+  topicName: string;
+  formulaOrMethod: string;
+  typicalSteps: string[];
+  occurrences: {
+    paperId: string;
+    examYear: string;
+    pageNumber: number;
+    questionNumber: string;
+  }[];
+}
+
+export interface DiagramQuestionItem {
+  id: string;
+  paperId: string;
+  examYear: string;
+  pageNumber: number;
+  questionNumber: string;
+  visualType: string;
+  diagramDescription: string;
+  relatedTopic: string;
+  keyElementsOrLabels: string[];
+}
+
+export interface ImportantPatternGroup {
+  category:
+    | 'Numerical Patterns'
+    | 'Important Derivations'
+    | 'Frequently Tested Theory'
+    | 'Diagram-Based Problems'
+    | 'Application & Case Studies';
+  items: {
+    title: string;
+    topicName: string;
+    evidenceCount: number;
+    years: string[];
+    pageRefs: string[];
+  }[];
+}
+
+export interface SuggestedPreparationPlan {
+  topicsToStudyFirst: string[];
+  questionsToPractice: string[];
+  diagramsToUnderstand: string[];
+  weakAreasToRevise: string[];
+  limitedEvidenceTopics: string[];
+  disclaimer: string;
+}
+
+export interface SubjectAiAnalysisResult {
+  subjectId: string;
+  subjectShortCode: string;
+  subjectName: string;
+  provider: 'gemini' | 'local_fallback';
+  modelName: string;
+  cached: boolean;
+  cacheKey: string;
+  analyzedAt: string;
+  papersAnalyzed: number;
+  examYears: string[];
+  totalQuestionsIdentified: number;
+  repeatedConceptsCount: number;
+  diagramQuestionsCount: number;
+  analysisMode: AnalysisMode;
+  hasSyllabusContext: boolean;
+  scannedVisualFallbackUsed: boolean;
+  topics: TopicAnalysisItem[];
+  questions: ExtractedPyqQuestion[];
+  exactRepeatedQuestions: RepeatedQuestionGroup[];
+  conceptualRepetitions: RepeatedQuestionGroup[];
+  numericalPatterns: NumericalPatternItem[];
+  diagramQuestions: DiagramQuestionItem[];
+  importantPatterns: ImportantPatternGroup[];
+  suggestedPreparation: SuggestedPreparationPlan;
+  warnings: string[];
+}
+
+export type SubjectAiAnalysesMap = Record<string, SubjectAiAnalysisResult>;
+
+export interface CombinedSyllabusMappingItem {
+  subjectId: string;
+  shortCode: string;
+  subjectName: string;
+  extractedSyllabusText: string;
+  modulesDetected: string[];
+  confidence: ConfidenceLevel;
+  pageNumbers: number[];
+  applied?: boolean;
+}
+
+export interface CombinedSyllabusDocument {
+  id: string;
+  profileId: string;
+  originalFileName: string;
+  localFileUri: string;
+  documentHash?: string;
+  extractedFullText: string;
+  extractionStatus: ExtractionStatus;
+  fileSize: number;
+  pageCount?: number;
+  mappings: CombinedSyllabusMappingItem[];
+  unassignedSections: string[];
+  uploadedAt: string;
+  updatedAt: string;
+}
+
 export interface AcademicStoreState {
   version: number;
   migrationCompleted: boolean;
@@ -248,6 +445,8 @@ export interface AcademicStoreState {
   syllabusDocs: SyllabusDocument[];
   pyqDocs: PyqDocument[];
   subjectTopics: SubjectTopicsMap;
+  subjectAiAnalyses: SubjectAiAnalysesMap;
+  combinedSyllabi: CombinedSyllabusDocument[];
   unassigned: UnassignedMaterials | null;
 }
 

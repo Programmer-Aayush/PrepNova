@@ -1,6 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Image } from 'expo-image';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { SUBJECT_CUBE_BY_CODE } from '@/components/FrontHeroBackdrop';
 import { PriorityBadge } from '@/components/PriorityBadge';
 import { CardShadow, Radius, Spacing } from '@/constants/theme';
 import { useAppTheme } from '@/context/ThemeContext';
@@ -15,10 +17,14 @@ interface TopicCardProps {
 export function TopicCard({ rank, topic, onPressManage }: TopicCardProps) {
   const { colors } = useAppTheme();
 
+  const cubeAsset = topic.subjectShortCode
+    ? SUBJECT_CUBE_BY_CODE[topic.subjectShortCode.toUpperCase()]
+    : undefined;
+
   const frequencyText =
     topic.frequencyCount === 1
-      ? 'Appeared 1 time'
-      : `Appeared ${topic.frequencyCount} times`;
+      ? 'Appeared in 1 paper'
+      : `Appeared in ${topic.frequencyCount} papers`;
 
   const questionCount = topic.matchedQuestions?.length ?? 0;
 
@@ -37,261 +43,178 @@ export function TopicCard({ rank, topic, onPressManage }: TopicCardProps) {
         pressed && styles.cardPressed,
       ]}
     >
-      <View style={styles.topRow}>
-        <View style={styles.rankGroup}>
-          <View
-            style={[
-              styles.rankPill,
-              {
-                backgroundColor: colors.inputBg,
-                borderColor: colors.borderWarm,
-              },
-            ]}
-          >
-            <Text style={[styles.rankText, { color: colors.text }]}>
-              #{rank}
-            </Text>
-          </View>
-          {topic.subjectShortCode ? (
-            <View
-              style={[
-                styles.subjectPill,
-                { backgroundColor: colors.orange },
-              ]}
-            >
-              <Text style={styles.subjectPillText}>
-                {topic.subjectShortCode}
-              </Text>
-            </View>
-          ) : null}
-          {topic.isManuallyEdited ? (
-            <View
-              style={[
-                styles.editedPill,
-                { backgroundColor: colors.lightOrangeSoft },
-              ]}
-            >
-              <Text style={[styles.editedText, { color: colors.orange }]}>
-                Edited
-              </Text>
-            </View>
-          ) : null}
-        </View>
-
-        <View style={styles.rightTop}>
-          <PriorityBadge priority={topic.priority} />
-          <View
-            style={[
-              styles.editIconBtn,
-              { backgroundColor: colors.inputBg, borderColor: colors.borderWarm },
-            ]}
-          >
-            <Ionicons name="create-outline" size={14} color={colors.text} />
-          </View>
-        </View>
-      </View>
-
-      <Text style={[styles.topicName, { color: colors.text }]}>
-        {topic.topicName}
-      </Text>
-
-      <View style={styles.moduleRow}>
-        <Ionicons
-          name="book-outline"
-          size={14}
-          color={colors.textSecondary}
-        />
-        <Text
-          style={[styles.moduleText, { color: colors.textSecondary }]}
-          numberOfLines={1}
-        >
-          {topic.moduleName}
-        </Text>
-      </View>
-
-      <View style={[styles.metaRow, { borderTopColor: colors.borderWarm }]}>
+      {/* Main Clean Row Inspired by Warm Mockup */}
+      <View style={styles.mainRow}>
         <View
           style={[
-            styles.frequencyPill,
-            { backgroundColor: colors.lightOrangeSoft },
+            styles.iconTile,
+            {
+              backgroundColor: cubeAsset ? '#1B232E' : colors.lightOrangeSoft,
+              borderColor: cubeAsset ? cubeAsset.accent : colors.borderWarm,
+            },
           ]}
         >
-          <Ionicons name="repeat-outline" size={14} color={colors.orange} />
-          <Text style={[styles.frequencyText, { color: colors.orange }]}>
+          {cubeAsset ? (
+            <Image
+              source={cubeAsset.image}
+              contentFit="cover"
+              style={styles.cubeThumb}
+            />
+          ) : (
+            <Ionicons name="analytics-outline" size={22} color={colors.orange} />
+          )}
+        </View>
+
+        <View style={styles.centerInfo}>
+          <View style={styles.titleLine}>
+            <Text
+              style={[styles.topicName, { color: colors.text }]}
+              numberOfLines={2}
+            >
+              {topic.topicName}
+            </Text>
+          </View>
+          <Text
+            style={[styles.subInfo, { color: colors.textSecondary }]}
+            numberOfLines={1}
+          >
+            {[
+              `#${rank}`,
+              topic.subjectShortCode,
+              topic.moduleName,
+            ]
+              .filter(Boolean)
+              .join(' • ')}
+          </Text>
+          <Text style={[styles.freqSub, { color: colors.orange }]}>
             {frequencyText}
+            {questionCount > 0 ? ` • ${questionCount} Qs` : ''}
+            {topic.isManuallyEdited ? ' • Edited' : ''}
           </Text>
         </View>
 
-        <View style={styles.yearsRow}>
-          {topic.appearedInYears.length > 0 ? (
-            topic.appearedInYears.map((year) => (
+        <View style={styles.rightCol}>
+          <PriorityBadge priority={topic.priority} />
+          <Ionicons
+            name="chevron-forward"
+            size={16}
+            color={colors.textSecondary}
+          />
+        </View>
+      </View>
+
+      {/* Years strip when present */}
+      {topic.appearedInYears.length > 0 ? (
+        <View style={[styles.metaRow, { borderTopColor: colors.borderWarm }]}>
+          <View style={styles.yearsRow}>
+            {topic.appearedInYears.slice(0, 5).map((year) => (
               <View
                 key={year}
                 style={[
                   styles.yearChip,
                   {
                     backgroundColor: colors.inputBg,
-                    borderColor: colors.lightOrange,
+                    borderColor: colors.borderWarm,
                   },
                 ]}
               >
-                <Text style={[styles.yearText, { color: colors.text }]}>
+                <Text style={[styles.yearText, { color: colors.textSecondary }]}>
                   {year}
                 </Text>
               </View>
-            ))
-          ) : (
-            <Text style={[styles.noYearsText, { color: colors.textSecondary }]}>
-              Not in saved PYQs
-            </Text>
-          )}
+            ))}
+          </View>
+          <Text style={[styles.tapHint, { color: colors.textSecondary }]}>
+            Tap to view / edit
+          </Text>
         </View>
-      </View>
-
-      <View style={styles.footerRow}>
-        <Text style={[styles.questionsHint, { color: colors.textSecondary }]}>
-          {questionCount > 0
-            ? `${questionCount} matched question${questionCount === 1 ? '' : 's'} • Tap to inspect or edit`
-            : 'Tap to edit priority or add keywords'}
-        </Text>
-        <Ionicons
-          name="chevron-forward"
-          size={15}
-          color={colors.textSecondary}
-        />
-      </View>
+      ) : null}
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: Radius.lg,
-    padding: Spacing.lg,
+    borderRadius: Radius.xl,
+    padding: Spacing.md,
     borderWidth: 1,
     gap: Spacing.sm,
   },
   cardPressed: {
     opacity: 0.9,
   },
-  topRow: {
+  mainRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
+    gap: Spacing.md,
   },
-  rankGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-  },
-  rightTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-  },
-  rankPill: {
-    borderWidth: 1,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: Radius.pill,
-  },
-  rankText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  subjectPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.pill,
-  },
-  subjectPillText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  editedPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: Radius.pill,
-  },
-  editedText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  editIconBtn: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 1,
+  iconTile: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
-  topicName: {
-    fontSize: 16,
-    fontWeight: '700',
-    lineHeight: 22,
+  cubeThumb: {
+    width: '100%',
+    height: '100%',
+    transform: [{ scale: 1.28 }, { translateY: -2 }],
   },
-  moduleRow: {
+  centerInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  titleLine: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
-  moduleText: {
-    flex: 1,
-    fontSize: 13,
+  topicName: {
+    fontSize: 15,
+    fontWeight: '800',
+    lineHeight: 20,
+  },
+  subInfo: {
+    fontSize: 12,
     fontWeight: '500',
+  },
+  freqSub: {
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 1,
+  },
+  rightCol: {
+    alignItems: 'flex-end',
+    gap: 6,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    flexWrap: 'wrap',
     gap: Spacing.sm,
-    marginTop: Spacing.xs,
-    paddingTop: Spacing.sm,
+    paddingTop: Spacing.xs,
     borderTopWidth: 1,
-  },
-  frequencyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: Radius.pill,
-  },
-  frequencyText: {
-    fontSize: 12,
-    fontWeight: '700',
   },
   yearsRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     flexWrap: 'wrap',
     gap: 6,
+    flex: 1,
   },
   yearChip: {
-    borderWidth: 1,
     paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: Radius.sm,
+    paddingVertical: 2,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
   },
   yearText: {
-    fontSize: 12,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  tapHint: {
+    fontSize: 11,
     fontWeight: '600',
-  },
-  noYearsText: {
-    fontSize: 12,
-    fontStyle: 'italic',
-  },
-  footerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 2,
-  },
-  questionsHint: {
-    fontSize: 12,
-    fontWeight: '500',
   },
 });

@@ -143,6 +143,9 @@ export function SubjectPyqCard({
               <Text style={[styles.pdfSub, { color: colors.textSecondary }]}>
                 {formatFileSize(paper.fileSize)}
                 {paper.pageCount ? ` • ${paper.pageCount} page(s)` : ''}
+                {paper.pdfClassification && paper.pdfClassification !== 'manual'
+                  ? ` • ${paper.pdfClassification.charAt(0).toUpperCase() + paper.pdfClassification.slice(1)} PDF`
+                  : ''}
               </Text>
             </View>
           </View>
@@ -217,12 +220,18 @@ export function SubjectPyqCard({
 
       <View style={styles.fieldGroup}>
         <Text style={[styles.label, { color: colors.text }]}>
-          Extracted / Manual Question Paper Text
+          {paper.pdfClassification === 'scanned'
+            ? 'Optional Manual Text / Notes (Scanned PDF will be read by AI Vision)'
+            : 'Extracted / Manual Question Paper Text'}
         </Text>
         <TextInput
           value={paper.extractedText}
           onChangeText={(val) => onChangeText(paper.id, val)}
-          placeholder="Extracted PDF questions appear here for review, or paste questions manually..."
+          placeholder={
+            paper.pdfClassification === 'scanned'
+              ? 'Scanned PDF is ready for AI visual reading — typing is optional.'
+              : 'Extracted PDF questions appear here for review, or paste questions manually...'
+          }
           placeholderTextColor={colors.textSecondary}
           multiline
           textAlignVertical="top"

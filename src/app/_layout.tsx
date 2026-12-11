@@ -52,6 +52,8 @@ function RootNavigator() {
         <Stack.Screen
           name="subject/[id]"
         />
+        <Stack.Screen name="combined-syllabus" />
+        <Stack.Screen name="analysis-results" />
         <Stack.Screen
           name="academic-setup"
           options={{ presentation: 'modal' }}

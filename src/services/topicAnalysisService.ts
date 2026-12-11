@@ -456,11 +456,71 @@ function scoreTopicAgainstPapers(
   };
 }
 
+function derivePyqOnlyCandidates(pyqs: PyqPaper[]): ParsedTopicCandidate[] {
+  const phraseCounts = new Map<
+    string,
+    { label: string; moduleName: string; paperHits: Set<string>; order: number }
+  >();
+  let order = 0;
+
+  const stopPhraseLead =
+    /^(?:q\.?\s*\d+(?:\s*\([a-z0-9]+\))?[\s.:)-]*|(?:explain|define|derive|state|prove|find|calculate|solve|determine|obtain|draw|sketch|write|short\s+note\s+on|what\s+is|discuss|compare|differentiate\s+between|evaluate|express|using|verify|describe|with\s+(?:a\s+)?neat\s+diagram)\s+)+/i;
+
+  for (const paper of pyqs) {
+    const segments = splitPaperIntoDisplaySegments(paper.content);
+    for (const seg of segments) {
+      let cleaned = seg.raw
+        .replace(stopPhraseLead, '')
+        .replace(/\(\s*\d+\s*(?:marks?|m)\s*\)/gi, '')
+        .replace(/[?.:;!,]+$/g, '')
+        .trim();
+
+      if (cleaned.length < 4) continue;
+      if (cleaned.length > 55) {
+        cleaned = cleaned.split(/[,.?;:]/)[0].trim().slice(0, 52).trim();
+      }
+      if (cleaned.length < 4) continue;
+
+      const norm = normalizeText(cleaned);
+      if (!norm || STOP_WORDS.has(norm)) continue;
+
+      const existing = phraseCounts.get(norm);
+      if (existing) {
+        existing.paperHits.add(paper.id);
+      } else {
+        phraseCounts.set(norm, {
+          label: cleaned.charAt(0).toUpperCase() + cleaned.slice(1),
+          moduleName: 'PYQ Trend Topic (No Syllabus)',
+          paperHits: new Set([paper.id]),
+          order,
+        });
+        order += 1;
+      }
+    }
+  }
+
+  return Array.from(phraseCounts.values())
+    .sort((a, b) => b.paperHits.size - a.paperHits.size || a.order - b.order)
+    .slice(0, 18)
+    .map((entry) => ({
+      id: makeStableTopicId(entry.label),
+      topicName: entry.label,
+      moduleName: entry.moduleName,
+      rawText: entry.label,
+      keywords: buildKeywordsForText(entry.label, ''),
+      contextTokens: extractContextTokens(entry.label),
+      order: entry.order,
+    }));
+}
+
 export function analyzeTopicFrequency(
   materials: StudyMaterials,
   providerName: string
 ): TopicAnalysisResult {
-  const candidates = parseSyllabusTopics(materials.syllabus);
+  const hasSyllabus = materials.syllabus.trim().length > 0;
+  const candidates = hasSyllabus
+    ? parseSyllabusTopics(materials.syllabus)
+    : derivePyqOnlyCandidates(materials.pyqs);
 
   const keywordOwnerCount = new Map<string, number>();
   const contextTokenCount = new Map<string, number>();
@@ -501,9 +561,13 @@ export function analyzeTopicFrequency(
         scored.appearedInYears.length,
         materials.pyqs.length
       ),
+      priorityReason: hasSyllabus
+        ? `Local keyword match (${scored.frequencyCount} occurrence(s) across ${scored.appearedInYears.length} year(s))`
+        : `PYQ-Only local match (${scored.frequencyCount} occurrence(s) without syllabus)`,
       matchedQuestions: scored.matchedQuestions,
       relatedKeywords: candidate.keywords,
       isManuallyEdited: false,
+      analysisSource: 'local_fallback',
     };
   });
 
@@ -518,14 +582,17 @@ export function analyzeTopicFrequency(
 }
 
 export class LocalTopicAnalysisProvider implements TopicAnalysisProvider {
-  readonly name = 'Local Keyword Analyzer';
+  readonly name = 'Local Keyword Analyzer (Offline Fallback)';
 
   async analyze(materials: StudyMaterials): Promise<TopicAnalysisResult> {
-    if (!materials.syllabus.trim() || materials.pyqs.length === 0) {
-      throw new Error('Add both your syllabus and PYQ papers before analyzing.');
+    if (materials.pyqs.length === 0) {
+      throw new Error('Add at least one PYQ paper before analyzing.');
     }
 
-    return analyzeTopicFrequency(materials, this.name);
+    const effectiveName = materials.syllabus.trim()
+      ? this.name
+      : 'Local Keyword Analyzer (PYQ-Only Fallback)';
+    return analyzeTopicFrequency(materials, effectiveName);
   }
 }
 
@@ -763,9 +830,9 @@ export async function analyzeSubjectTopics(params: {
       content: p.extractedText,
     }));
 
-  if (!params.syllabusText.trim() || validPyqs.length === 0) {
+  if (validPyqs.length === 0) {
     throw new Error(
-      `Add both syllabus text and at least one PYQ paper with text for ${params.subjectShortCode}.`
+      `Add at least one PYQ paper with readable or manually entered text for ${params.subjectShortCode} offline local analysis, or use AI analysis for scanned PDFs.`
     );
   }
 

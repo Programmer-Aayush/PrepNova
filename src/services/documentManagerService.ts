@@ -9,7 +9,10 @@ import {
   readPdfBytesFromStorage,
   savePdfToPersistentStorage,
 } from '@/services/pdfStorageService';
-import { ExtractionStatus } from '@/types/planner';
+import {
+  ExtractionStatus,
+  PdfClassification,
+} from '@/types/planner';
 
 export interface DocumentExtractionProgress {
   status: ExtractionStatus;
@@ -23,9 +26,26 @@ export interface ProcessedPdfOutcome {
   localFileUri?: string;
   fileSize?: number;
   pageCount?: number;
+  documentHash?: string;
+  pdfClassification?: PdfClassification;
   extractedText?: string;
   extractionStatus?: ExtractionStatus;
   extractionMessage?: string;
+}
+
+/**
+ * Computes a deterministic fingerprint over the full byte stream (Hermes-safe).
+ */
+export function computeBytesFingerprint(bytes: Uint8Array): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < bytes.length; i += 1) {
+    h1 ^= bytes[i];
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= (bytes[i] + i) & 0xff;
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `pdf_${bytes.length.toString(16)}_${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
 }
 
 export async function processPdfBytesForDocument(params: {
@@ -70,8 +90,15 @@ export async function processPdfBytesForDocument(params: {
   // Yield briefly so UI renders status transition cleanly.
   await new Promise((resolve) => setTimeout(resolve, 10));
 
+  const documentHash = computeBytesFingerprint(params.bytes);
+
   try {
     const extraction = extractTextFromPdfBytes(params.bytes);
+    const pdfClassification: PdfClassification = extraction.isLikelyScanned
+      ? 'scanned'
+      : extraction.hasEmbeddedImages
+        ? 'hybrid'
+        : 'digital';
 
     if (!extraction.isLikelyScanned && extraction.text.length > 0) {
       return {
@@ -79,16 +106,21 @@ export async function processPdfBytesForDocument(params: {
         localFileUri: persistentUri,
         fileSize: params.bytes.length,
         pageCount: extraction.pageCount,
+        documentHash,
+        pdfClassification,
         extractedText: extraction.text,
         extractionStatus: 'extraction_completed',
-        extractionMessage: `Extracted text from ${extraction.pageCount || 1} page(s). Review and edit below if needed.`,
+        extractionMessage:
+          pdfClassification === 'hybrid'
+            ? `Hybrid PDF (${extraction.pageCount || 1} page(s)): selectable text extracted & embedded diagrams detected. Use AI analysis for full diagram reading.`
+            : `Digital PDF: extracted text from ${extraction.pageCount || 1} page(s). Review or analyze with AI.`,
       };
     }
 
-    // Little or no selectable text -> treat as likely scanned PDF and attempt local OCR.
+    // Little or no selectable text -> treat as scanned PDF; attempt optional local OCR if configured, otherwise save cleanly for Gemini Vision analysis.
     params.onProgress?.({
       status: 'ocr_processing',
-      message: 'Little selectable text found. Running scanned PDF OCR...',
+      message: 'Image/scanned PDF detected. Checking local OCR & preparing PDF...',
     });
 
     const ocrResult = await runLocalPdfOcr(
@@ -108,6 +140,8 @@ export async function processPdfBytesForDocument(params: {
         localFileUri: persistentUri,
         fileSize: params.bytes.length,
         pageCount: extraction.pageCount || 1,
+        documentHash,
+        pdfClassification: 'scanned',
         extractedText: ocrResult.text,
         extractionStatus: ocrResult.status,
         extractionMessage: ocrResult.message,
@@ -119,9 +153,12 @@ export async function processPdfBytesForDocument(params: {
       localFileUri: persistentUri,
       fileSize: params.bytes.length,
       pageCount: extraction.pageCount || 1,
+      documentHash,
+      pdfClassification: 'scanned',
       extractedText: extraction.text,
-      extractionStatus: ocrResult.status,
-      extractionMessage: ocrResult.message,
+      extractionStatus: 'pdf_selected',
+      extractionMessage:
+        'Scanned/image PDF saved locally! Tap "Analyze PYQs with AI" to read scanned pages & diagrams automatically, or add optional text notes.',
     };
   } catch {
     return {
@@ -129,10 +166,12 @@ export async function processPdfBytesForDocument(params: {
       localFileUri: persistentUri,
       fileSize: params.bytes.length,
       pageCount: 0,
+      documentHash,
+      pdfClassification: 'scanned',
       extractedText: '',
       extractionStatus: 'extraction_failed',
       extractionMessage:
-        'Automatic text extraction failed for this PDF. You can retry extraction or enter text manually below.',
+        'Local text extraction could not parse this PDF, but the file is saved locally for AI visual analysis or manual text entry.',
     };
   }
 }

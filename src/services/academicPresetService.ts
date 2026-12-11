@@ -185,7 +185,7 @@ export function computeSubjectMaterialStatus(params: {
     params.topicsResult && params.topicsResult.topics.length > 0
   );
 
-  if (hasAnalysis && hasSyllabus && hasPyqs) {
+  if (hasAnalysis && hasPyqs) {
     return 'Analysis Completed';
   }
   if (hasSyllabus && hasPyqs) {

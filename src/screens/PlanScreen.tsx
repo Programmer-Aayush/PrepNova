@@ -335,16 +335,28 @@ export function PlanScreen() {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.header}>
-          <Text style={[styles.eyebrow, { color: colors.orange }]}>
-            EXAM REVISION SCHEDULE
-          </Text>
-          <Text style={[styles.title, { color: colors.text }]}>
-            Revision Plan
-          </Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            Track completed, pending, and missed sessions, or edit any task.
-          </Text>
+        <View style={styles.topHeaderRow}>
+          <View style={styles.header}>
+            <Text style={[styles.eyebrow, { color: colors.orange }]}>
+              EXAM REVISION SCHEDULE
+            </Text>
+            <Text style={[styles.title, { color: colors.text }]}>
+              Revision Planner
+            </Text>
+          </View>
+          <Pressable
+            onPress={() => router.push('/plan-setup')}
+            style={[
+              styles.headerActionIcon,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.borderWarm,
+              },
+            ]}
+            accessibilityLabel="Plan setup"
+          >
+            <Ionicons name="calendar-outline" size={20} color={colors.orange} />
+          </Pressable>
         </View>
 
         {loading ? (
@@ -439,92 +451,102 @@ export function PlanScreen() {
           </View>
         ) : (
           <>
-            {/* Exam Countdown Card */}
+            {/* Warm Hero Exam Countdown Banner */}
             <View
               style={[
-                styles.countdownCard,
+                styles.heroBanner,
                 CardShadow,
                 {
-                  backgroundColor: colors.card,
-                  borderColor: colors.borderWarm,
+                  backgroundColor: colors.lightOrangeSoft,
+                  borderColor: colors.lightOrange,
                 },
               ]}
             >
-              <View style={styles.countdownTop}>
+              <View
+                style={[
+                  styles.calendarTile,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.borderWarm,
+                  },
+                ]}
+              >
                 <View
                   style={[
-                    styles.countdownBadge,
-                    { backgroundColor: colors.lightOrangeSoft },
+                    styles.calendarTileTop,
+                    { backgroundColor: colors.orange },
                   ]}
                 >
-                  <Ionicons
-                    name="hourglass-outline"
-                    size={15}
-                    color={colors.orange}
-                  />
-                  <Text
-                    style={[
-                      styles.countdownBadgeText,
-                      { color: colors.orange },
-                    ]}
-                  >
-                    {countdownLabel}
+                  <Text style={styles.calendarMonthText}>
+                    {new Date(`${plan.setup.examDate}T00:00:00`)
+                      .toLocaleDateString('en-US', { month: 'short' })
+                      .toUpperCase()}
                   </Text>
                 </View>
-
-                <Pressable
-                  onPress={() => router.push('/plan-setup')}
-                  style={[
-                    styles.editSetupButton,
-                    {
-                      backgroundColor: colors.inputBg,
-                      borderColor: colors.borderWarm,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="options-outline"
-                    size={14}
-                    color={colors.text}
-                  />
-                  <Text style={[styles.editSetupText, { color: colors.text }]}>
-                    Edit Setup
-                  </Text>
-                </Pressable>
+                <Text style={[styles.calendarDayText, { color: colors.text }]}>
+                  {new Date(`${plan.setup.examDate}T00:00:00`).getDate()}
+                </Text>
               </View>
 
-              <View style={styles.countdownMeta}>
-                <View>
-                  <Text
-                    style={[styles.metaLabel, { color: colors.textSecondary }]}
+              <View style={styles.heroBannerCopy}>
+                <Text style={[styles.heroHeadline, { color: colors.text }]}>
+                  {daysUntilExam > 0
+                    ? `Exam in ${daysUntilExam} Day${daysUntilExam === 1 ? '' : 's'}`
+                    : countdownLabel}
+                </Text>
+                <Text
+                  style={[
+                    styles.heroTagline,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  {noRemainingTasks
+                    ? 'Every scheduled session completed!'
+                    : "Let's prepare with focus!"}
+                </Text>
+                <View style={styles.heroMetaRow}>
+                  <View
+                    style={[
+                      styles.heroChip,
+                      { backgroundColor: colors.card },
+                    ]}
                   >
-                    Exam Date
-                  </Text>
-                  <Text style={[styles.metaValue, { color: colors.text }]}>
-                    {formatDisplayDate(plan.setup.examDate)}
-                  </Text>
-                </View>
-                <View style={styles.metaRight}>
-                  <Text
-                    style={[styles.metaLabel, { color: colors.textSecondary }]}
+                    <Ionicons
+                      name="time-outline"
+                      size={12}
+                      color={colors.orange}
+                    />
+                    <Text style={[styles.heroChipText, { color: colors.text }]}>
+                      {plan.setup.dailyHours === 4
+                        ? '4+ hrs/day'
+                        : `${plan.setup.dailyHours} hr${
+                            plan.setup.dailyHours === 1 ? '' : 's'
+                          }/day`}
+                    </Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.heroChip,
+                      { backgroundColor: colors.card },
+                    ]}
                   >
-                    Daily Goal
-                  </Text>
-                  <Text style={[styles.metaValue, { color: colors.text }]}>
-                    {plan.setup.dailyHours === 4
-                      ? '4+ hrs/day'
-                      : `${plan.setup.dailyHours} hr${
-                          plan.setup.dailyHours === 1 ? '' : 's'
-                        }/day`}
-                  </Text>
+                    <Ionicons
+                      name="calendar-clear-outline"
+                      size={12}
+                      color={colors.orange}
+                    />
+                    <Text style={[styles.heroChipText, { color: colors.text }]}>
+                      {formatDisplayDate(plan.setup.examDate)}
+                    </Text>
+                  </View>
                 </View>
               </View>
             </View>
 
-            {/* Plan Completion Progress Bar */}
+            {/* Your Study Plan Summary Card */}
             <View
               style={[
-                styles.progressCard,
+                styles.studyPlanCard,
                 CardShadow,
                 {
                   backgroundColor: colors.card,
@@ -532,21 +554,111 @@ export function PlanScreen() {
                 },
               ]}
             >
-              <View style={styles.progressHeader}>
+              <View style={styles.studyPlanHeader}>
                 <Text style={[styles.progressTitle, { color: colors.text }]}>
-                  Plan Progress
+                  Your Study Plan
                 </Text>
-                <Text
-                  style={[styles.progressPercent, { color: colors.orange }]}
+                <Pressable onPress={() => router.push('/plan-setup')}>
+                  <Text
+                    style={[styles.editLinkText, { color: colors.orange }]}
+                  >
+                    Edit Setup →
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.studyPlanBody}>
+                <View
+                  style={[
+                    styles.percentRingOuter,
+                    {
+                      borderColor: colors.lightOrangeSoft,
+                      backgroundColor: colors.inputBg,
+                    },
+                  ]}
                 >
-                  {completionPercent}%
-                </Text>
+                  <View
+                    style={[
+                      styles.percentRingInner,
+                      { borderColor: colors.orange },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.percentRingValue,
+                        { color: colors.text },
+                      ]}
+                    >
+                      {completionPercent}%
+                    </Text>
+                    <Text
+                      style={[
+                        styles.percentRingSub,
+                        { color: colors.textSecondary },
+                      ]}
+                    >
+                      Done
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.previewTasksCol}>
+                  {(classified.pending.length > 0
+                    ? classified.pending
+                    : plan.days
+                  )
+                    .slice(0, 3)
+                    .map((previewDay) => {
+                      const mainTopic =
+                        previewDay.topics[0] ?? previewDay.taskType;
+                      const shortCode = previewDay.subjectShortCode;
+                      return (
+                        <View
+                          key={previewDay.id}
+                          style={styles.previewTaskRow}
+                        >
+                          <Ionicons
+                            name={
+                              previewDay.completed
+                                ? 'checkmark-circle'
+                                : 'ellipse-outline'
+                            }
+                            size={16}
+                            color={
+                              previewDay.completed
+                                ? colors.success
+                                : colors.orange
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.previewTaskText,
+                              { color: colors.text },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {shortCode ? `${shortCode} – ` : ''}
+                            {mainTopic}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  <Text
+                    style={[
+                      styles.progressCaption,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {completedDaysCount} done • {classified.pending.length}{' '}
+                    pending • {classified.missed.length} missed
+                  </Text>
+                </View>
               </View>
 
               <View
                 style={[
                   styles.progressTrack,
-                  { backgroundColor: colors.inputBg },
+                  { backgroundColor: colors.lightOrangeSoft },
                 ]}
               >
                 <View
@@ -560,15 +672,127 @@ export function PlanScreen() {
                 />
               </View>
 
-              <Text
-                style={[
-                  styles.progressCaption,
-                  { color: colors.textSecondary },
+              <Pressable
+                onPress={() => {
+                  if (classified.pending.length > 0) {
+                    setActiveFilter('Pending');
+                    setEditingDay(classified.pending[0]);
+                  } else {
+                    setActiveFilter('All');
+                  }
+                }}
+                style={({ pressed }) => [
+                  styles.continueCta,
+                  {
+                    backgroundColor: colors.orange,
+                    opacity: pressed ? 0.9 : 1,
+                  },
                 ]}
               >
-                {completedDaysCount} completed • {classified.pending.length}{' '}
-                pending • {classified.missed.length} missed
+                <Text style={styles.continueCtaText}>
+                  {classified.pending.length > 0
+                    ? 'Continue Studying'
+                    : 'Review All Sessions'}
+                </Text>
+                <Ionicons name="play" size={14} color="#FFFFFF" />
+              </Pressable>
+            </View>
+
+            {/* Quick Actions 3-Card Row */}
+            <View style={styles.quickSection}>
+              <Text style={[styles.quickTitle, { color: colors.text }]}>
+                Quick Actions
               </Text>
+              <View style={styles.quickGrid}>
+                <Pressable
+                  onPress={handleRegenerateRemaining}
+                  disabled={regenerating}
+                  style={[
+                    styles.quickCard,
+                    CardShadow,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.borderWarm,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.quickIconWrap,
+                      { backgroundColor: colors.lightOrangeSoft },
+                    ]}
+                  >
+                    {regenerating ? (
+                      <ActivityIndicator size="small" color={colors.orange} />
+                    ) : (
+                      <Ionicons
+                        name="refresh-outline"
+                        size={20}
+                        color={colors.orange}
+                      />
+                    )}
+                  </View>
+                  <Text style={[styles.quickLabel, { color: colors.text }]}>
+                    Regenerate Plan
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => router.push('/plan-setup')}
+                  style={[
+                    styles.quickCard,
+                    CardShadow,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.borderWarm,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.quickIconWrap,
+                      { backgroundColor: colors.successSoft },
+                    ]}
+                  >
+                    <Ionicons
+                      name="options-outline"
+                      size={20}
+                      color={colors.success}
+                    />
+                  </View>
+                  <Text style={[styles.quickLabel, { color: colors.text }]}>
+                    Adjust Schedule
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => router.push('/(tabs)/topics')}
+                  style={[
+                    styles.quickCard,
+                    CardShadow,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.borderWarm,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.quickIconWrap,
+                      { backgroundColor: colors.lightOrangeSoft },
+                    ]}
+                  >
+                    <Ionicons
+                      name="bar-chart-outline"
+                      size={20}
+                      color={colors.orange}
+                    />
+                  </View>
+                  <Text style={[styles.quickLabel, { color: colors.text }]}>
+                    View Topics
+                  </Text>
+                </Pressable>
+              </View>
             </View>
 
             {noRemainingTasks ? (
@@ -612,14 +836,6 @@ export function PlanScreen() {
                 </Text>
               </View>
             ) : null}
-
-            <PrimaryButton
-              label="Regenerate Remaining Plan"
-              icon="refresh-outline"
-              variant="secondary"
-              onPress={handleRegenerateRemaining}
-              loading={regenerating}
-            />
 
             {/* Status Filter Tabs */}
             <ScrollView
@@ -780,8 +996,23 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.xxl,
     gap: Spacing.lg,
   },
+  topHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
   header: {
-    gap: 4,
+    flex: 1,
+    gap: 3,
+  },
+  headerActionIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   eyebrow: {
     fontSize: 11,
@@ -789,12 +1020,175 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   title: {
-    fontSize: 26,
+    fontSize: 25,
     fontWeight: '800',
   },
-  subtitle: {
+  heroBanner: {
+    borderRadius: Radius.xl,
+    padding: Spacing.lg,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  calendarTile: {
+    width: 68,
+    height: 74,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    overflow: 'hidden',
+    alignItems: 'center',
+  },
+  calendarTileTop: {
+    width: '100%',
+    paddingVertical: 4,
+    alignItems: 'center',
+  },
+  calendarMonthText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+  },
+  calendarDayText: {
+    fontSize: 26,
+    fontWeight: '800',
+    marginTop: 4,
+  },
+  heroBannerCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  heroHeadline: {
+    fontSize: 21,
+    fontWeight: '800',
+  },
+  heroTagline: {
+    fontSize: 13,
+    fontStyle: 'italic',
+    fontWeight: '500',
+  },
+  heroMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
+  },
+  heroChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: Radius.pill,
+  },
+  heroChipText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  studyPlanCard: {
+    borderRadius: Radius.xl,
+    padding: Spacing.lg,
+    borderWidth: 1,
+    gap: Spacing.md,
+  },
+  studyPlanHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  editLinkText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  studyPlanBody: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+  },
+  percentRingOuter: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    borderWidth: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 4,
+  },
+  percentRingInner: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 40,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  percentRingValue: {
+    fontSize: 19,
+    fontWeight: '800',
+  },
+  percentRingSub: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  previewTasksCol: {
+    flex: 1,
+    gap: 6,
+  },
+  previewTaskRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  previewTaskText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  continueCta: {
+    borderRadius: Radius.pill,
+    paddingVertical: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  continueCtaText: {
+    color: '#FFFFFF',
     fontSize: 14,
-    lineHeight: 20,
+    fontWeight: '800',
+  },
+  quickSection: {
+    gap: Spacing.sm,
+  },
+  quickTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  quickGrid: {
+    flexDirection: 'row',
+    gap: Spacing.sm,
+  },
+  quickCard: {
+    flex: 1,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.sm,
+    alignItems: 'center',
+    gap: 8,
+  },
+  quickIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   stateCard: {
     borderRadius: Radius.xl,
@@ -825,81 +1219,12 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     marginTop: Spacing.xs,
   },
-  countdownCard: {
-    borderRadius: Radius.xl,
-    padding: Spacing.lg,
-    borderWidth: 1,
-    gap: Spacing.md,
-  },
-  countdownTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.sm,
-  },
-  countdownBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: Radius.pill,
-  },
-  countdownBadgeText: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  editSetupButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    borderWidth: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: Radius.pill,
-  },
-  editSetupText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  countdownMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  metaLabel: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  metaValue: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginTop: 2,
-  },
-  metaRight: {
-    alignItems: 'flex-end',
-  },
-  progressCard: {
-    borderRadius: Radius.lg,
-    padding: Spacing.lg,
-    borderWidth: 1,
-    gap: Spacing.sm,
-  },
-  progressHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
   progressTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  progressPercent: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '800',
   },
   progressTrack: {
-    height: 10,
+    height: 8,
     borderRadius: Radius.pill,
     overflow: 'hidden',
   },
@@ -908,7 +1233,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.pill,
   },
   progressCaption: {
-    fontSize: 13,
+    fontSize: 12,
   },
   doneBanner: {
     flexDirection: 'row',

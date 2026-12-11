@@ -325,13 +325,10 @@ export function TopicsScreen() {
       } else if (academicState) {
         let nextState = academicState;
         for (const subj of activeSubjects) {
-          const hasSyl = nextState.syllabusDocs.some(
-            (d) => d.subjectId === subj.id && d.extractedText.trim()
-          );
           const hasPyqs = nextState.pyqDocs.some(
             (d) => d.subjectId === subj.id && d.extractedText.trim()
           );
-          if (hasSyl && hasPyqs) {
+          if (hasPyqs) {
             const res = await runSubjectTopicAnalysis(subj.id, true);
             nextState = res.state;
           }
@@ -408,11 +405,37 @@ export function TopicsScreen() {
           <Text style={[styles.title, { color: colors.text }]}>
             Top Repeated Topics
           </Text>
-          <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-            {selectedSubject
-              ? `${selectedSubject.shortCode} – ${selectedSubject.name}`
-              : 'Topics are analyzed separately per subject without merging.'}
-          </Text>
+          <View
+            style={[
+              styles.heroFocusCard,
+              CardShadow,
+              {
+                backgroundColor: colors.lightOrangeSoft,
+                borderColor: colors.lightOrange,
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.heroTrophyBadge,
+                { backgroundColor: colors.card },
+              ]}
+            >
+              <Ionicons name="trophy" size={24} color={colors.orange} />
+            </View>
+            <View style={styles.heroFocusBody}>
+              <Text style={[styles.heroFocusTitle, { color: colors.text }]}>
+                Focus on these high-priority topics!
+              </Text>
+              <Text
+                style={[styles.heroFocusSub, { color: colors.textSecondary }]}
+              >
+                {selectedSubject
+                  ? `${selectedSubject.shortCode} – ${selectedSubject.name}`
+                  : 'Topics are analyzed separately per subject without merging.'}
+              </Text>
+            </View>
+          </View>
         </View>
 
         {/* Subject Filter Strip */}
@@ -760,6 +783,19 @@ export function TopicsScreen() {
                         />
                       ))}
                     </View>
+                    {academicState?.subjectAiAnalyses?.[bucket.subject.id] ? (
+                      <PrimaryButton
+                        label={`View ${bucket.subject.shortCode} Full AI Report & Diagrams`}
+                        icon="sparkles-outline"
+                        variant="outline"
+                        onPress={() =>
+                          router.push({
+                            pathname: '/analysis-results',
+                            params: { subjectId: bucket.subject.id },
+                          })
+                        }
+                      />
+                    ) : null}
                   </View>
                 ))}
               </View>
@@ -856,8 +892,36 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   title: {
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '800',
+  },
+  heroFocusCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    padding: Spacing.md,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    marginTop: 6,
+  },
+  heroTrophyBadge: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroFocusBody: {
+    flex: 1,
+    gap: 2,
+  },
+  heroFocusTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  heroFocusSub: {
+    fontSize: 12,
+    lineHeight: 17,
   },
   subtitle: {
     fontSize: 14,

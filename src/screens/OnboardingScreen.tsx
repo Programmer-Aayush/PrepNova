@@ -73,7 +73,7 @@ export function OnboardingScreen() {
             </Text>
           </View>
           <Text style={[styles.title, { color: colors.text }]}>
-            PYQ Revision Planner
+            PrepNova
           </Text>
           <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
             Prepare smarter for upcoming exams by organizing your syllabus and
